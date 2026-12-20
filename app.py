@@ -1,5 +1,6 @@
 import json
 import html
+import time
 import streamlit as st
 from streamlit_js_eval import streamlit_js_eval
 
@@ -44,7 +45,6 @@ st.markdown(
     }
     .subtitle { color: #64748b; font-size: 1.02rem; margin-top: 0; }
 
-    /* Live stats bar */
     .kc-live-stats {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
@@ -89,7 +89,6 @@ st.markdown(
         transition: width 0.15s ease, background 0.15s ease;
     }
 
-    /* Target text with live coloring */
     .target-text {
         font-family: 'Courier New', monospace;
         font-size: 1.32rem;
@@ -134,7 +133,6 @@ st.markdown(
         color: #475569;
     }
 
-    /* Textarea styling */
     div[data-testid="stTextArea"] textarea {
         font-family: 'Courier New', monospace;
         font-size: 1.15rem;
@@ -337,10 +335,8 @@ def _get_setup_js(target: str) -> str:
         const target = __TARGET__;
 
         win.__kc_target_text = target;
-        if (win.__kc_reset_flag !== true) {
-            win.__kc_keystrokes = win.__kc_keystrokes || [];
-        }
         win.__kc_bridge_state = 'init';
+        win.__kc_auto_submitted = false;
 
         function escHtml(s) {
             return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -396,6 +392,9 @@ def _get_setup_js(target: str) -> str:
             if (typed.length === 0) {
                 win.__kc_input_start = null;
                 win.__kc_keystrokes = [];
+                win.__kc_auto_submitted = false;
+                win.__kc_bridge_state = 'init';
+                ta.readOnly = false;
             }
 
             const elapsedMs = win.__kc_input_start ? (now - win.__kc_input_start) : 0;
@@ -423,6 +422,15 @@ def _get_setup_js(target: str) -> str:
                 keystrokes: (win.__kc_keystrokes || []).slice(-2000),
                 elapsed_ms: elapsedMs
             });
+
+            // Auto-advance when user finishes typing the target text
+            if (tgt.length > 0 && typed.length >= tgt.length && !win.__kc_auto_submitted) {
+                win.__kc_auto_submitted = true;
+                ta.readOnly = true;
+                setTimeout(() => {
+                    win.__kc_bridge_state = 'AUTO_DONE';
+                }, 150);
+            }
         }
 
         win.__kc_render_live = renderLive;
@@ -431,10 +439,13 @@ def _get_setup_js(target: str) -> str:
             const ta = doc.querySelector('div[data-testid="stTextArea"] textarea');
             if (ta && !ta.__kcBound) {
                 ta.__kcBound = true;
+                ta.readOnly = false;
                 win.__kc_keystrokes = [];
                 win.__kc_input_start = null;
+                win.__kc_auto_submitted = false;
 
                 ta.addEventListener('keydown', (e) => {
+                    if (win.__kc_auto_submitted) return;
                     if (!win.__kc_keystrokes) win.__kc_keystrokes = [];
                     win.__kc_keystrokes.push({
                         t: Date.now(),
@@ -452,26 +463,6 @@ def _get_setup_js(target: str) -> str:
 
                 if (ta.value) renderLive(ta);
             }
-
-            const buttons = doc.querySelectorAll('div[data-testid="stButton"] button');
-            buttons.forEach((btn) => {
-                if (!btn.innerText || !btn.innerText.includes('Submit')) return;
-                if (!btn.__kcBound) {
-                    btn.__kcBound = true;
-                    const captureSubmit = () => {
-                        const taNow = doc.querySelector('div[data-testid="stTextArea"] textarea');
-                        if (taNow) {
-                            if (taNow.value.length > 0 && win.__kc_input_start === null) {
-                                win.__kc_input_start = Date.now();
-                            }
-                            renderLive(taNow);
-                        }
-                        win.__kc_bridge_state = 'SUBMIT_' + Date.now();
-                    };
-                    btn.addEventListener('mousedown', captureSubmit, true);
-                    btn.addEventListener('click', captureSubmit, true);
-                }
-            });
         }
 
         bindElements();
@@ -488,9 +479,8 @@ def _get_setup_js(target: str) -> str:
         }
 
         win.__kc_get_bridge = () => {
-            const st = win.__kc_bridge_state || 'init';
-            if (st.indexOf('SUBMIT_') === 0) {
-                return JSON.stringify({ state: st, payload: win.__kc_payload });
+            if (win.__kc_auto_submitted && win.__kc_bridge_state === 'AUTO_DONE') {
+                return JSON.stringify({ state: 'AUTO_DONE', payload: win.__kc_payload });
             }
             return JSON.stringify({ state: 'init', payload: null });
         };
@@ -516,7 +506,6 @@ def _process_submission(lesson, payload_raw, user_id):
     elapsed_ms = payload.get("elapsed_ms", 0)
 
     if not typed.strip():
-        st.error("Please type something before submitting.")
         return False
 
     elapsed = max(elapsed_ms / 1000.0, 0.1) if elapsed_ms else 0.1
@@ -544,18 +533,44 @@ def _process_submission(lesson, payload_raw, user_id):
         "pattern": pattern,
         "feedback": feedback,
     }
-    st.session_state.pending_submit = False
     st.session_state.current_page = "result"
     return True
 
 
+@st.fragment(run_every=0.3)
+def kc_bridge_poller(lesson_idx: int, reset_counter: int):
+    """Background poller: reads JS bridge every 0.3s without touching textarea."""
+    tick = time.time()
+    js_expr = (
+        f"(() => {{ const _t = {tick}; "
+        "return (window.parent && window.parent.__kc_get_bridge) "
+        "? window.parent.__kc_get_bridge() "
+        ": '{\"state\":\"init\",\"payload\":null}'; })()"
+    )
+    raw = streamlit_js_eval(
+        js_expressions=js_expr,
+        key=f"kc_bridge_{lesson_idx}_{reset_counter}",
+    )
+    if raw:
+        try:
+            obj = json.loads(raw) if isinstance(raw, str) else raw
+            state = obj.get("state", "init")
+            payload = obj.get("payload")
+            if state == "AUTO_DONE" and payload:
+                st.session_state.auto_submit_payload = payload
+                st.rerun()
+        except Exception:
+            pass
+
+
 def typing_page():
-    # Handle pending reset from Clear button
+    # Handle pending reset from Restart button
     if st.session_state.get("_reset_typed"):
         st.session_state.typed_text = ""
         st.session_state.lesson_start_time = None
         st.session_state._reset_typed = False
         st.session_state._kc_reset_counter += 1
+        st.session_state.auto_submit_payload = None
 
     idx = st.session_state.current_lesson_idx
     if idx >= len(LESSONS):
@@ -564,36 +579,15 @@ def typing_page():
     lesson = LESSONS[idx]
     target = lesson["text"]
 
-    # ── JS -> Python bridge (must be before UI widgets) ────────────────
-    kc_bridge_raw = streamlit_js_eval(
-        js_expressions=(
-            "(window.parent && window.parent.__kc_get_bridge) "
-            "? window.parent.__kc_get_bridge() "
-            ": '{\"state\":\"init\",\"payload\":null}'"
-        ),
-        key="kc_bridge",
-    )
-
-    bridge_state = "init"
-    bridge_payload = None
-    if kc_bridge_raw:
-        try:
-            obj = json.loads(kc_bridge_raw) if isinstance(kc_bridge_raw, str) else kc_bridge_raw
-            bridge_state = obj.get("state", "init")
-            bridge_payload = obj.get("payload")
-        except Exception:
-            pass
-
-    # If we have a captured SUBMIT payload, process it now
-    if (
-        (st.session_state.pending_submit or str(bridge_state).startswith("SUBMIT_"))
-        and bridge_payload
-    ):
-        ok = _process_submission(lesson, bridge_payload, st.session_state.user_id)
+    # If background poller captured completion, process and go to Result page
+    if st.session_state.get("auto_submit_payload"):
+        payload = st.session_state.auto_submit_payload
+        st.session_state.auto_submit_payload = None
+        ok = _process_submission(lesson, payload, st.session_state.user_id)
         if ok:
             st.rerun()
 
-    # ── Navigation ─────────────────────────────────────────────────────
+    # Navigation
     if st.button("← Back to Dashboard"):
         go_to_dashboard(st)
 
@@ -602,9 +596,12 @@ def typing_page():
         f"<span class='badge'>{lesson['difficulty']}</span>",
         unsafe_allow_html=True,
     )
-    st.caption(f"Lesson {idx + 1} of {len(LESSONS)} · {lesson['description']}")
+    st.caption(
+        f"Lesson {idx + 1} of {len(LESSONS)} · {lesson['description']} · "
+        "Advances automatically when you finish typing."
+    )
 
-    # ── Live Stats Bar ─────────────────────────────────────────────────
+    # Live Stats Bar
     st.markdown(
         f"""
         <div class="kc-live-stats">
@@ -632,13 +629,13 @@ def typing_page():
         unsafe_allow_html=True,
     )
 
-    # ── Target Text (live green/red) ───────────────────────────────────
+    # Target Text (live green/red)
     st.markdown(
         f'<div class="target-text" id="kc-target-box">{_build_initial_target_html(target)}</div>',
         unsafe_allow_html=True,
     )
 
-    # ── Typing Input ───────────────────────────────────────────────────
+    # Typing Input
     st.text_area(
         "Type the text above:",
         key="typed_text",
@@ -646,27 +643,18 @@ def typing_page():
         placeholder="Start typing here...",
     )
 
-    # ── Action Buttons ─────────────────────────────────────────────────
-    col1, col2 = st.columns(2)
+    # Restart button only (no Submit needed)
+    col1, col2 = st.columns([1, 3])
     with col1:
-        submit_clicked = st.button(
-            "Submit ✅", type="primary", use_container_width=True, key="btn_submit"
-        )
-    with col2:
         st.button(
-            "Clear", use_container_width=True, key="btn_clear", on_click=_clear_typing
+            "↺ Restart Lesson",
+            use_container_width=True,
+            key="btn_clear",
+            on_click=_clear_typing,
         )
 
-    if submit_clicked:
-        if str(bridge_state).startswith("SUBMIT_") and bridge_payload:
-            ok = _process_submission(lesson, bridge_payload, st.session_state.user_id)
-            if ok:
-                st.rerun()
-        else:
-            st.session_state.pending_submit = True
-            st.info("⏳ Capturing your typing data — processing automatically...")
-
-    # ── Setup JS (runs after DOM elements exist) ───────────────────────
+    # Background bridge poller + JS setup
+    kc_bridge_poller(idx, st.session_state._kc_reset_counter)
     streamlit_js_eval(
         js_expressions=_get_setup_js(target),
         key=f"kc_setup_{idx}_{st.session_state._kc_reset_counter}",
