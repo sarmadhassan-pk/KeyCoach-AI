@@ -1,39 +1,58 @@
 import os
 import json
-import time
 import sqlite3
 import hashlib
 from datetime import datetime
 from groq import Groq
 
 # ── Config ──────────────────────────────────────────────────────────────
-GROQ_API_KEY = os.environ.get(
-    "GROQ_API_KEY",
-    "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",
-)
 MODEL_NAME = "openai/gpt-oss-120b"
 DB_PATH = "keycoach.db"
 
 # ── Lessons ─────────────────────────────────────────────────────────────
 LESSONS = [
-    {"id": 1, "title": "Home Row Basics", "difficulty": "Beginner",
-     "description": "Get comfortable with the home row keys.",
-     "text": "asdf jkl; asdf jkl; fdsa ;lkj"},
-    {"id": 2, "title": "Common English Words", "difficulty": "Beginner",
-     "description": "Practice the most common English words.",
-     "text": "the and for that with have this from they will"},
-    {"id": 3, "title": "Python Starter", "difficulty": "Intermediate",
-     "description": "Type your first Python line.",
-     "text": 'print("Hello, World!")'},
-    {"id": 4, "title": "Numbers & Symbols", "difficulty": "Intermediate",
-     "description": "Practice numbers and common symbols.",
-     "text": "123 456 789 0 !@# $%^ &*() -_=+"},
-    {"id": 5, "title": "Motivational Quote", "difficulty": "Advanced",
-     "description": "A full sentence with mixed characters.",
-     "text": "The quick brown fox jumps over the lazy dog."},
-    {"id": 6, "title": "Code Snippet", "difficulty": "Advanced",
-     "description": "Type a real Python function.",
-     "text": "def greet(name): return f'Hello, {name}!'"},
+    {
+        "id": 1,
+        "title": "Home Row Basics",
+        "difficulty": "Beginner",
+        "description": "Get comfortable with the home row keys.",
+        "text": "asdf jkl; asdf jkl; fdsa ;lkj",
+    },
+    {
+        "id": 2,
+        "title": "Common English Words",
+        "difficulty": "Beginner",
+        "description": "Practice the most common English words.",
+        "text": "the and for that with have this from they will",
+    },
+    {
+        "id": 3,
+        "title": "Python Starter",
+        "difficulty": "Intermediate",
+        "description": "Type your first Python line.",
+        "text": 'print("Hello, World!")',
+    },
+    {
+        "id": 4,
+        "title": "Numbers & Symbols",
+        "difficulty": "Intermediate",
+        "description": "Practice numbers and common symbols.",
+        "text": "123 456 789 0 !@# $%^ &*() -_=+",
+    },
+    {
+        "id": 5,
+        "title": "Motivational Quote",
+        "difficulty": "Advanced",
+        "description": "A full sentence with mixed characters.",
+        "text": "The quick brown fox jumps over the lazy dog.",
+    },
+    {
+        "id": 6,
+        "title": "Code Snippet",
+        "difficulty": "Advanced",
+        "description": "Type a real Python function.",
+        "text": "def greet(name): return f'Hello, {name}!'",
+    },
 ]
 
 
@@ -48,7 +67,8 @@ def _conn():
 
 def init_db():
     conn = _conn()
-    conn.executescript("""
+    conn.executescript(
+        """
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT UNIQUE NOT NULL,
@@ -69,7 +89,8 @@ def init_db():
             feedback TEXT,
             created_at TEXT NOT NULL
         );
-    """)
+        """
+    )
     conn.commit()
     conn.close()
 
@@ -126,17 +147,27 @@ def authenticate(username: str, password: str):
 def save_attempt(user_id, lesson, typed, target, metrics, keystroke_analysis, feedback):
     conn = _conn()
     try:
-        conn.execute("""
+        conn.execute(
+            """
             INSERT INTO attempts
             (user_id, lesson_id, lesson_title, wpm, accuracy, elapsed,
              typed_text, target_text, keystroke_analysis, feedback, created_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?)
-        """, (
-            user_id, lesson["id"], lesson["title"], metrics["wpm"],
-            metrics["accuracy"], metrics["elapsed"], typed, target,
-            json.dumps(keystroke_analysis), feedback,
-            datetime.utcnow().isoformat(),
-        ))
+            """,
+            (
+                user_id,
+                lesson["id"],
+                lesson["title"],
+                metrics["wpm"],
+                metrics["accuracy"],
+                metrics["elapsed"],
+                typed,
+                target,
+                json.dumps(keystroke_analysis),
+                feedback,
+                datetime.utcnow().isoformat(),
+            ),
+        )
         conn.commit()
     finally:
         conn.close()
@@ -145,13 +176,16 @@ def save_attempt(user_id, lesson, typed, target, metrics, keystroke_analysis, fe
 def get_user_stats(user_id):
     conn = _conn()
     try:
-        row = conn.execute("""
+        row = conn.execute(
+            """
             SELECT COUNT(*) AS total,
                    COALESCE(MAX(wpm),0) AS best_wpm,
                    COALESCE(AVG(accuracy),0) AS avg_acc,
                    COUNT(DISTINCT lesson_id) AS lessons_done
             FROM attempts WHERE user_id=?
-        """, (user_id,)).fetchone()
+            """,
+            (user_id,),
+        ).fetchone()
         return {
             "total_attempts": row["total"],
             "best_wpm": round(row["best_wpm"], 1),
@@ -165,10 +199,13 @@ def get_user_stats(user_id):
 def get_recent_attempts(user_id, limit=8):
     conn = _conn()
     try:
-        rows = conn.execute("""
+        rows = conn.execute(
+            """
             SELECT lesson_title, wpm, accuracy, elapsed, created_at
             FROM attempts WHERE user_id=? ORDER BY id DESC LIMIT ?
-        """, (user_id, limit)).fetchall()
+            """,
+            (user_id, limit),
+        ).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -178,10 +215,13 @@ def get_weak_keys_history(user_id, limit_attempts=10):
     """Aggregate slow keys across the user's recent attempts."""
     conn = _conn()
     try:
-        rows = conn.execute("""
+        rows = conn.execute(
+            """
             SELECT keystroke_analysis FROM attempts
             WHERE user_id=? ORDER BY id DESC LIMIT ?
-        """, (user_id, limit_attempts)).fetchall()
+            """,
+            (user_id, limit_attempts),
+        ).fetchall()
     finally:
         conn.close()
 
@@ -212,17 +252,16 @@ def init_session_state(st):
         "logged_in": False,
         "user_id": None,
         "username": "",
+        "groq_api_key": "",
         "current_page": "login",
         "current_lesson_idx": 0,
         "lesson_start_time": None,
         "typed_text": "",
         "result": None,
         "completed_lessons": [],
+        "pending_submit": False,
         "_reset_typed": False,
-        "_kc_listener_installed": False,
         "_kc_reset_counter": 0,
-        "_kc_fetch_counter": 0,
-        "_need_kc_reset": True,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -237,12 +276,14 @@ def start_lesson(st, idx):
     st.session_state.typed_text = ""
     st.session_state.lesson_start_time = None
     st.session_state.result = None
+    st.session_state.pending_submit = False
     st.session_state.current_page = "typing"
-    st.session_state._need_kc_reset = True
+    st.session_state._kc_reset_counter += 1
     st.rerun()
 
 
 def go_to_dashboard(st):
+    st.session_state.pending_submit = False
     st.session_state.current_page = "dashboard"
     st.rerun()
 
@@ -251,12 +292,14 @@ def logout(st):
     st.session_state.logged_in = False
     st.session_state.user_id = None
     st.session_state.username = ""
+    st.session_state.groq_api_key = ""
     st.session_state.current_page = "login"
     st.session_state.completed_lessons = []
     st.session_state.typed_text = ""
     st.session_state.lesson_start_time = None
     st.session_state.result = None
     st.session_state.current_lesson_idx = 0
+    st.session_state.pending_submit = False
     st.rerun()
 
 
@@ -275,6 +318,7 @@ def calculate_metrics(target, typed, elapsed):
         "elapsed": round(elapsed, 1),
         "correct_chars": correct,
         "total_chars": total,
+        "target_len": len(target),
     }
 
 
@@ -282,11 +326,17 @@ def calculate_metrics(target, typed, elapsed):
 #  KEYSTROKE PATTERN ANALYSIS
 # ═══════════════════════════════════════════════════════════════════════
 def analyze_keystrokes(keystrokes, typed_text):
-    """Analyze live keystroke data captured from the browser."""
+    """Analyze live keystroke telemetry captured from the browser."""
     empty = {
-        "has_data": False, "total_keystrokes": 0, "backspaces": 0,
-        "avg_ikg_ms": 0, "burstiness_ms": 0, "slow_keys": [], "fast_keys": [],
-        "correction_ratio": 0.0, "hesitations": [],
+        "has_data": False,
+        "total_keystrokes": 0,
+        "backspaces": 0,
+        "avg_ikg_ms": 0,
+        "burstiness_ms": 0,
+        "slow_keys": [],
+        "fast_keys": [],
+        "correction_ratio": 0.0,
+        "hesitations": [],
     }
     if not keystrokes:
         return empty
@@ -303,17 +353,17 @@ def analyze_keystrokes(keystrokes, typed_text):
     gaps = []
     for i in range(1, len(printable)):
         gap = printable[i]["t"] - printable[i - 1]["t"]
-        if 0 < gap < 5000:                       # ignore long idle pauses
+        # Ignore multi-second idle pauses
+        if 0 < gap < 5000:
             gaps.append((gap, printable[i]["key"]))
 
     avg_ikg = sum(g for g, _ in gaps) / len(gaps) if gaps else 0
-    if gaps:
+    if gaps and avg_ikg > 0:
         var = sum((g - avg_ikg) ** 2 for g, _ in gaps) / len(gaps)
         burst = var ** 0.5
     else:
         burst = 0
 
-    # Per-key average latency
     by_key = {}
     for gap, key in gaps:
         by_key.setdefault(key, []).append(gap)
@@ -324,11 +374,11 @@ def analyze_keystrokes(keystrokes, typed_text):
     slow_keys = sorted(key_stats, key=lambda x: -x["avg_ms"])[:5]
     fast_keys = sorted(key_stats, key=lambda x: x["avg_ms"])[:5]
 
-    # Hesitations: gaps > 1.5x avg AND > 300ms
     threshold = max(avg_ikg * 1.5, 300)
     hesitations = [
         {"key": key, "ms": round(gap)}
-        for gap, key in gaps if gap > threshold
+        for gap, key in gaps
+        if gap > threshold
     ]
     hesitations.sort(key=lambda x: -x["ms"])
     hesitations = hesitations[:5]
@@ -347,9 +397,15 @@ def analyze_keystrokes(keystrokes, typed_text):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  AI FEEDBACK (pattern-aware)
+#  AI FEEDBACK (pattern-aware, uses user-provided API key)
 # ═══════════════════════════════════════════════════════════════════════
-def get_ai_feedback(lesson, target, typed, metrics, pattern, weak_history):
+def get_ai_feedback(lesson, target, typed, metrics, pattern, weak_history, api_key):
+    if not api_key or not api_key.strip():
+        return (
+            "⚠️ No Groq API key provided. Please sign out and enter your "
+            "Groq API key on the login screen to enable AI feedback."
+        )
+
     mismatches = []
     for i, (a, b) in enumerate(zip(target, typed)):
         if a != b:
@@ -357,13 +413,23 @@ def get_ai_feedback(lesson, target, typed, metrics, pattern, weak_history):
     mismatch_str = "; ".join(mismatches[:10]) if mismatches else "None (perfect match)"
 
     if pattern.get("has_data"):
-        slow_str = ", ".join(f"'{k['key']}' ({k['avg_ms']}ms)" for k in pattern["slow_keys"]) or "N/A"
-        fast_str = ", ".join(f"'{k['key']}' ({k['avg_ms']}ms)" for k in pattern["fast_keys"]) or "N/A"
-        hes_str = ", ".join(f"'{h['key']}' (paused {h['ms']}ms)" for h in pattern["hesitations"]) or "None"
+        slow_str = (
+            ", ".join(f"'{k['key']}' ({k['avg_ms']}ms)" for k in pattern["slow_keys"])
+            or "N/A"
+        )
+        fast_str = (
+            ", ".join(f"'{k['key']}' ({k['avg_ms']}ms)" for k in pattern["fast_keys"])
+            or "N/A"
+        )
+        hes_str = (
+            ", ".join(f"'{h['key']}' (paused {h['ms']}ms)" for h in pattern["hesitations"])
+            or "None"
+        )
         pattern_block = (
             f"TYPING PATTERN TELEMETRY (live keystroke capture):\n"
             f"- Total keystrokes: {pattern['total_keystrokes']}\n"
-            f"- Backspaces: {pattern['backspaces']} (correction ratio: {pattern['correction_ratio']})\n"
+            f"- Backspaces: {pattern['backspaces']} "
+            f"(correction ratio: {pattern['correction_ratio']})\n"
             f"- Average inter-key gap: {pattern['avg_ikg_ms']}ms\n"
             f"- Rhythm variance / burstiness: {pattern['burstiness_ms']}ms "
             f"(higher = less consistent)\n"
@@ -386,8 +452,8 @@ def get_ai_feedback(lesson, target, typed, metrics, pattern, weak_history):
 
     prompt = f"""You are KeyCoach AI, an expert typing coach.
 
-A student finished a lesson. Your job is to give SHORT, SPECIFIC feedback
-that references the ACTUAL typing pattern telemetry — not generic advice.
+A student finished a lesson. Give SHORT, SPECIFIC feedback referencing the
+ACTUAL typing pattern telemetry — not generic advice.
 
 LESSON: {lesson['title']} ({lesson['difficulty']})
 TARGET: "{target}"
@@ -406,7 +472,7 @@ Rules:
 - If telemetry exists, reference at least TWO concrete patterns (e.g. a slow key,
   a hesitation, burstiness, or frequent backspaces). Explain what it likely
   means about their technique.
-- If historical weak keys exist, mention how they compare to this session.
+- If historical weak keys exist, mention how this session compares.
 - Never invent data you weren't given.
 - Structure your answer EXACTLY as:
 
@@ -424,7 +490,7 @@ Rules:
 Keep under 150 words. Encouraging tone. Use markdown."""
 
     try:
-        client = Groq(api_key=GROQ_API_KEY)
+        client = Groq(api_key=api_key.strip())
         resp = client.chat.completions.create(
             model=MODEL_NAME,
             messages=[
@@ -437,6 +503,7 @@ Keep under 150 words. Encouraging tone. Use markdown."""
         return resp.choices[0].message.content
     except Exception as e:
         return (
-            f"⚠️ AI feedback unavailable right now ({e}). "
-            f"Quick summary — WPM: {metrics['wpm']}, Accuracy: {metrics['accuracy']}%."
+            f"⚠️ AI feedback unavailable right now (`{e}`). "
+            f"Quick summary — WPM: {metrics['wpm']}, Accuracy: {metrics['accuracy']}%. "
+            "Check that your Groq API key is valid."
         )
