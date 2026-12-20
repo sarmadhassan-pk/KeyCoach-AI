@@ -259,7 +259,7 @@ def init_session_state(st):
         "typed_text": "",
         "result": None,
         "completed_lessons": [],
-        "pending_submit": False,
+        "auto_submit_payload": None,
         "_reset_typed": False,
         "_kc_reset_counter": 0,
     }
@@ -276,14 +276,14 @@ def start_lesson(st, idx):
     st.session_state.typed_text = ""
     st.session_state.lesson_start_time = None
     st.session_state.result = None
-    st.session_state.pending_submit = False
+    st.session_state.auto_submit_payload = None
     st.session_state.current_page = "typing"
     st.session_state._kc_reset_counter += 1
     st.rerun()
 
 
 def go_to_dashboard(st):
-    st.session_state.pending_submit = False
+    st.session_state.auto_submit_payload = None
     st.session_state.current_page = "dashboard"
     st.rerun()
 
@@ -299,7 +299,7 @@ def logout(st):
     st.session_state.lesson_start_time = None
     st.session_state.result = None
     st.session_state.current_lesson_idx = 0
-    st.session_state.pending_submit = False
+    st.session_state.auto_submit_payload = None
     st.rerun()
 
 
@@ -353,7 +353,6 @@ def analyze_keystrokes(keystrokes, typed_text):
     gaps = []
     for i in range(1, len(printable)):
         gap = printable[i]["t"] - printable[i - 1]["t"]
-        # Ignore multi-second idle pauses
         if 0 < gap < 5000:
             gaps.append((gap, printable[i]["key"]))
 
